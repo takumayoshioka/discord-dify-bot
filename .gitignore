@@ -6,6 +6,10 @@ db/*
 !.vscode/launch.json
 !credential_example.json
 
+# md
+**/*.md
+!README.md
+
 # csv
 **/*.csv
 
