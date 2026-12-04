@@ -95,6 +95,10 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
     const evaluateRes = await evaluate(content)
 
     switch (evaluateRes.status) {
+      case ("NoAnswer"): {
+        return
+      }
+
       case ("Success"): {
         const res = evaluateRes.result
         if (res === NOT_DAJARE) { return }
@@ -109,9 +113,13 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
 
       case ("Failure"): {
         if (evaluateRes.errorReport.name === "RETRY") {
-          await this.retryTimestamp(message.createdTimestamp)
+          await this.retryTimestamp()
           const retryEvaluateRes = await evaluate(content)
           switch (retryEvaluateRes.status) {
+            case ("NoAnswer"): {
+              return
+            }
+
             case ("Success"): {
               const res = retryEvaluateRes.result
               if (res === NOT_DAJARE) { return }
@@ -120,11 +128,11 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
                 content: res,
                 allowedMentions: { repliedUser: false }
               })
-              break
+              return
             }
 
             case ("Failure"): {
-              void this.retry()
+              await this.retry()
               break
             }
           }

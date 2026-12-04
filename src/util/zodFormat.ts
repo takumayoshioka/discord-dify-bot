@@ -27,8 +27,6 @@ export class ZodResultError extends ResultError {
   }
 }
 
-export class DifyEmptyMsg extends Error { }
-
 const zodFormatHandler = (err: unknown, payload: string, raw: string)
   : ZodFormatErrorReport => {
   if (err instanceof SyntaxError) {
@@ -157,17 +155,9 @@ export const parseRequest = (json: string) => {
   return jsonParserGenerator(difyRequest, json, "parsing Request")
 }
 
-/**
- * Parse Dify success-response JSON, returning a failure result for invalid input.
- * @throws {DifyEmptyMsg} If the validated answer is empty.
- */
+/** Parse Dify success-response JSON, accepting empty answers and returning a failure result for invalid input. */
 export const parseResponse = (json: string) => {
-  const res = jsonParserGenerator(difyResponse, json, "parsing Dify Response")
-  if (res.status === "Success" && res.result.answer === "") {
-    throw new DifyEmptyMsg
-  } else {
-    return res
-  }
+  return jsonParserGenerator(difyResponse, json, "parsing Dify Response")
 }
 
 /** Parse Dify HTTP error JSON, returning a failure result for invalid input. */

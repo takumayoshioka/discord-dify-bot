@@ -9,7 +9,9 @@ import type { Result } from "#src/util/result"
 
 export type DIFY_ERROR_NAME = "RETRY" | "TIMEOUT" | "HTTP_ERROR"
 
-export type DifyResult = Result<string, DifyErrorReport>
+export type DifyResult =
+  | Result<string, DifyErrorReport>
+  | { status: "NoAnswer" }
 
 export type DifyErrorReport = {
   name: DIFY_ERROR_NAME,
@@ -53,53 +55,44 @@ export const createRequestHeader = (kind: DifyKind) => {
   return headers
 }
 
-// set timeout 
-const setTimeoutRaceWithDify = (
-  targetPromise: Promise<DifyResult>,
-  timeout: number
-) => {
-  const timeoutPromise = new Promise<DifyResult>((resolve) => {
-    setTimeout(() => {
-      resolve({
-        status: "Failure",
-        errorReport: {
-          name: "TIMEOUT",
-          message: `Timeout in ${timeout} ms`,
-          raw: undefined
-        }
-      })
-    }, timeout)
-  })
+const requestTimeout = 15_000
 
-  return Promise.race([
-    targetPromise, timeoutPromise
-  ])
+const fetchDifyResponse = async (url: URL, options: RequestInit) => {
+  const response = await fetch(url, options)
+  const rawBody = await response.text()
+  return { response, rawBody }
 }
 
-// request for Dify
-const difyRequestBody = async (
-  kind: DifyKind, message: string
-): Promise<DifyResult> => {
-  let response: Response
-  try {
-    response = await fetch(getWorkflowURL(), {
-      method: "POST",
-      headers: createRequestHeader(kind),
-      body: JSON.stringify(createRequest(message)),
-    })
-  } catch (_) {
+/**
+ * Send a blocking Dify chat request for the selected bot.
+ * @returns The answer, `NoAnswer` for a valid empty answer, or a failure report.
+ */
+export const difyRequest = async (kind: DifyKind, message: string): Promise<DifyResult> => {
+  const url = getWorkflowURL()
+  const headers = createRequestHeader(kind)
+  const requestBody = JSON.stringify(createRequest(message))
+  const signal = AbortSignal.timeout(requestTimeout)
+  const result = await fetchDifyResponse(url, {
+    method: "POST",
+    headers,
+    body: requestBody,
+    signal,
+  }).catch(() => undefined)
+
+  if (result === undefined) {
     return {
       status: "Failure",
       errorReport: {
-        name: "HTTP_ERROR",
-        message: "Failed in fetch",
+        name: signal.aborted ? "TIMEOUT" : "HTTP_ERROR",
+        message: signal.aborted ? `Timeout in ${requestTimeout} ms` : "Failed to read Dify response",
         raw: undefined
       }
     }
   }
 
+  const { response, rawBody } = result
   if (!response.ok) {
-    const errorResponse = parseErrorResponse(await response.text())
+    const errorResponse = parseErrorResponse(rawBody)
     switch (errorResponse.status) {
       case ("Success"): {
         const name: DIFY_ERROR_NAME =
@@ -129,11 +122,11 @@ const difyRequestBody = async (
     }
   }
 
-  const rawBody = await response.text()
   const body = parseResponse(rawBody)
 
   switch (body.status) {
     case ("Success"): {
+      if (body.result.answer === "") { return { status: "NoAnswer" } }
       return {
         status: "Success",
         result: body.result.answer
@@ -147,13 +140,4 @@ const difyRequestBody = async (
       }
     }
   }
-}
-
-/**
- * Send a blocking Dify chat request for the selected bot.
- * @returns The answer or a failure report for timeout, HTTP, retry, or response-format errors. A timeout leaves the request running.
- * @throws {DifyEmptyMsg} If the validated answer is empty.
- */
-export const difyRequest = async (kind: DifyKind, message: string) => {
-  return await setTimeoutRaceWithDify(difyRequestBody(kind, message), 15_000)
 }
