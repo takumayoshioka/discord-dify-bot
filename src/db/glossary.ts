@@ -89,11 +89,16 @@ const initGlossaryTable = (
 }
 
 class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
+  /** Open the glossary database and set the CSV path to `Glossary.csv` beside it. Call `init` before use. */
   static open = async (path: string) => {
     glossaryCSVPath = join(dirname(path), "Glossary.csv")
     return new GlossaryDBImple(await openDB(path), GLOSSARY_DB_TABLE)
   }
 
+  /**
+   * Create the glossary tables, import the CSV, and create search indexes.
+   * @throws {DBError} If any setup step fails.
+   */
   init = async () => {
     try {
       const singleInitQuery = initGlossaryTable(this.db, SINGLE_GLOSSARY_DB_TABLE)
@@ -114,6 +119,10 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
     }
   }
 
+  /**
+   * Attempt to refresh the CSV from Google Sheets, then replace glossary rows and keyword mappings from the local CSV.
+   * @throws {ZodResultError} If the local CSV is invalid.
+   */
   readCSV = async () => {
     await updateSheetCSV(glossaryCSVPath, credentialPath)
 
@@ -199,7 +208,7 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
     })
   }
 
-  // enqueue row into DB
+  /** Insert an entry into the main glossary table with its Japanese search prefixes. */
   enqueue = async (
     ja: string,
     en: string,
@@ -232,7 +241,10 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
       .execute()
   }
 
-  // delete already sent content
+  /**
+   * Delete main glossary entries whose Japanese or English term exactly matches the key.
+   * @throws {GlossaryRemoveFailure} If the deletion affects other than one row.
+   */
   dequeue = async (key: string) => {
     const deleteRes = await this.db
       .deleteFrom(GLOSSARY_DB_TABLE)
@@ -248,7 +260,7 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
     }
   }
 
-  // generates indices
+  /** Ensure the glossary prefix and English keyword indexes exist. */
   createIndex = async () => {
     for (const col of searchPrefixes) {
       await this.db.schema
@@ -274,7 +286,10 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
       .execute()
   }
 
-  // search rows by one character (JP)
+  /**
+   * Find an exact Japanese term in the single-character glossary.
+   * @param char - A string of length one in JavaScript. Other lengths return no matches.
+   */
   searchBySingleChar = async (char: string): Promise<CoreGlossaryRow[]> => {
     if (char.length === 0 || char.length > 1) {
       return []
@@ -286,7 +301,7 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
       .execute()
   }
 
-  // search rows by prefixes (JP)
+  /** Find entries matching any supplied two-character prefix of a Japanese term, reading, or abbreviation. */
   searchByTwoCharPrefixes = async (prefixes: string[]): Promise<CoreGlossaryRow[]> => {
     return await this.db.selectFrom(GLOSSARY_DB_TABLE)
       .select(["ja", "hiragana", "katakana", "ja_abb", "en", "en_abb"])
@@ -299,7 +314,7 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
       .execute()
   }
 
-  // search rows by word (EN)
+  /** Find distinct main glossary entries matching any supplied lowercase English word from a term or abbreviation. */
   searchByWord = async (words: string[]): Promise<CoreGlossaryRow[]> => {
     return await this.db.selectFrom(`${ENGLISH_KEYWORDS_DB_TABLE} as k`)
       .innerJoin(`${GLOSSARY_DB_TABLE} as g`, "g.id", "k.id")

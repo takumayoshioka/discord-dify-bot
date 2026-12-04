@@ -26,6 +26,10 @@ class BotError extends InternalError {
   }
 }
 
+/**
+ * Raise an internal bot error with operation context and the original error when available.
+ * @throws {BotError} Always.
+ */
 export const botError = (from: string, err: unknown) => {
   throw new BotError(
     "Internal Bot Error",
@@ -119,6 +123,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     () => this.recover()
   )
 
+  /** Bind a Discord client and optionally enable shared error-command handlers. */
   constructor(
     protected readonly client: Client<boolean>,
     protected readonly initFlag: boolean
@@ -153,6 +158,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     await this.circuitBreaker.stepFailure()
   }
 
+  /** Indicate whether the bot circuit breaker allows event processing. */
   get running() {
     return (this.circuitBreaker.running)
   }
@@ -161,6 +167,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     this.client.on(Events.InteractionCreate, detachVoidPromise(botErrorCommandsInteraction))
   }
 
+  /** Register bot event handlers and any enabled shared error-command handlers. */
   init = () => {
     if (this.initFlag) { this.coreInit() }
     this.setEventHandlers()
@@ -229,6 +236,7 @@ const botSetupOne = <C extends CoreBot<never>>(
   return new BotClass(client, head)
 }
 
+/** Build keyed bot initializers and command lists. The first list includes the shared error commands. */
 export const botSetup = <
   const T extends Record<string, {
     BotClass: new (...args: CoreBotArgs) => CoreBot<never>,

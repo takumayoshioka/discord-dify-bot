@@ -28,6 +28,7 @@ const evaluate = async (message: string) => {
 }
 
 export class DajareBot extends CoreBot<MessageErrorReport> {
+  /** Register the ready, Dajare reply, and Dajare command handlers. */
   setEventHandlers = () => {
     this.client.once(Events.ClientReady, this.wrapper(this.login))
     this.client.on(Events.MessageCreate, this.wrapper(this.dajareBotReply))
@@ -37,12 +38,14 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
   commands = commands
   protected kind: DifyKind = "dajare"
 
+  /** Format a Dify failure with its Discord channel and message link. */
   errorReportToMessage = (report: MessageErrorReport) => {
     const raw = (report.raw === undefined)
       ? "" : `\n\`\`\`\n${report.raw}\n\`\`\``
     return `${report.name}: ${report.message}\nChannel: <#${report.channelID}>\nMessage Link: ${report.url}${raw}`
   }
 
+  /** Provide the ready hook, which requires no additional setup for this bot. */
   loginCallback = async () => { }
 
   private notify = async (msg: string) => {
@@ -66,6 +69,7 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
     await this.notify("ただいま戻りました。")
   }
 
+  /** Evaluate eligible messages in registered text channels and reply when Dify identifies a pun. */
   dajareBotReply = async (
     message: OmitPartialGroupDMChannel<Message<boolean>>
   ) => {

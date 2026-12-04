@@ -8,6 +8,11 @@ import { env } from "#src/env"
 import { glossaryColumnLength, parseGoogleCredential } from "#src/util/zodFormat"
 import { type Result, type ErrorReport } from "#src/util/result"
 
+/**
+ * Fetch the configured Google Sheets range and replace the local glossary CSV.
+ * @returns An empty-string success result or a credential validation failure.
+ * @throws If file I/O or the Sheets request fails, or the range contains no rows.
+ */
 export const updateSheetCSV = async (glossaryCSVPath: string, credentialPath: string): Promise<Result<"", ErrorReport>> => {
   const parsedCredential = parseGoogleCredential(
     await readFile(credentialPath, "utf-8")

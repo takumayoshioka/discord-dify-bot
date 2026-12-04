@@ -134,6 +134,7 @@ const interactionResetChDB = async (
 
 // slash command interaction
 // TODO: refine messages for users
+/** Dispatch Dajare channel management slash commands. */
 export const botDajareCommandsInteraction = async (
   interaction: Interaction
 ) => {

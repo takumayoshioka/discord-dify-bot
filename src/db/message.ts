@@ -18,11 +18,15 @@ type RawMessageDB = {
 }
 
 class MessageDBImpl extends CoreDB<RawMessageDB> {
+  /** Open the translation queue database. Call `init` before use. */
   static open = async (path: string) => {
     return new MessageDBImpl(await openDB(path), MSG_DB_TABLE)
   }
 
-  // initialize DB
+  /**
+   * Create the translation queue table if needed.
+   * @throws {DBError} If table creation fails.
+   */
   init = async () => {
     try {
       await this.db.schema
@@ -41,7 +45,10 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
     }
   }
 
-  // enqueue row into DB without translated_content
+  /**
+   * Queue an untranslated message and its delivery metadata.
+   * @returns The row ID for storing the translation later, or `undefined` if no ID was returned.
+   */
   enqueue = async (
     target_channel_id: string,
     original_content: string,
@@ -66,7 +73,10 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
     return insertedRow.id
   }
 
-  // enqueue row into DB with all information
+  /**
+   * Queue a message with a translation already available.
+   * @returns The row ID, or `undefined` if no ID was returned.
+   */
   enqueueAll = async (
     target_channel_id: string,
     original_content: string,
@@ -92,7 +102,7 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
     return insertedRow.id
   }
 
-  // update translated content by id
+  /** Store the translation on an existing queue row by ID. */
   setTranslatedContent = async (
     id: number, translated_content: string
   ) => {
@@ -103,7 +113,10 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
       .execute()
   }
 
-  // returns translated result (or null) by channel ID 
+  /**
+   * Peek at the oldest queued row for the destination channel.
+   * @returns The row, which may still have a null translation, or `undefined` for an empty queue.
+   */
   getTranslatedContent = async (
     target_channel_id: string
   ) => {
@@ -116,7 +129,7 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
       .executeTakeFirst()
   }
 
-  // delete already sent content
+  /** Delete a queued message by row ID after delivery. */
   dequeue = async (
     id: number
   ) => {

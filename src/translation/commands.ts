@@ -243,6 +243,7 @@ const interactionUpdateGlossary = async (
 
 // slash command interaction
 // TODO: refine messages for users
+/** Dispatch translation channel management slash commands. */
 export const botConnectionCommandsInteraction = async (
   interaction: Interaction
 ) => {

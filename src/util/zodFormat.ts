@@ -14,11 +14,14 @@ export type ZodFormatErrorReport = {
 
 export class ZodResultError extends ResultError {
   override report: ZodFormatErrorReport
+
+  /** Create an exception carrying a parser failure and its input context. */
   constructor(name: string, report: ZodFormatErrorReport) {
     super(name, report)
     this.report = report
   }
 
+  /** Format the parser error with its raw input. */
   override toString = () => {
     return `${this.report.name}: ${this.report.message}\n\`\`\`\n${this.report.raw}\n\`\`\``
   }
@@ -82,6 +85,7 @@ type JsonAttachmentFiles = z.infer<typeof jsonAttachmentFiles>
 type JsonGoogleCredential = z.infer<typeof googleCredential>
 type CSVGlossary = z.infer<typeof glossary>
 
+/** Build a blocking Dify chat request with the default Discord translator identity. */
 export const createRequest = (message: string): JsonRequest => {
   return {
     query: message,
@@ -91,18 +95,21 @@ export const createRequest = (message: string): JsonRequest => {
   }
 }
 
+/** Wrap an answer in the Dify response shape used by the mock server. */
 export const createResponse = (message: string): JsonResponse => {
   return {
     answer: message,
   }
 }
 
+/** Extract the query text from a validated Dify request. */
 export const getRequest = (
   request: JsonRequest
 ) => {
   return request.query
 }
 
+/** Extract the answer text from a validated Dify response. */
 export const getResponseMessage = (
   request: JsonResponse
 ) => {
@@ -145,10 +152,15 @@ const csvParserGenerator = <
   }
 }
 
+/** Parse Dify chat request JSON, returning a failure result for invalid input. */
 export const parseRequest = (json: string) => {
   return jsonParserGenerator(difyRequest, json, "parsing Request")
 }
 
+/**
+ * Parse Dify success-response JSON, returning a failure result for invalid input.
+ * @throws {DifyEmptyMsg} If the validated answer is empty.
+ */
 export const parseResponse = (json: string) => {
   const res = jsonParserGenerator(difyResponse, json, "parsing Dify Response")
   if (res.status === "Success" && res.result.answer === "") {
@@ -158,6 +170,7 @@ export const parseResponse = (json: string) => {
   }
 }
 
+/** Parse Dify HTTP error JSON, returning a failure result for invalid input. */
 export const parseErrorResponse = (json: string) => {
   return jsonParserGenerator(
     difyErrorResponse,
@@ -166,6 +179,7 @@ export const parseErrorResponse = (json: string) => {
   )
 }
 
+/** Parse stored Discord attachment metadata from JSON, returning a failure result for invalid input. */
 export const parseAttachmentFiles = (json: string) => {
   return jsonParserGenerator(
     jsonAttachmentFiles,
@@ -174,6 +188,7 @@ export const parseAttachmentFiles = (json: string) => {
   )
 }
 
+/** Parse Google service account credential JSON, returning a failure result for invalid input. */
 export const parseGoogleCredential = (json: string) => {
   return jsonParserGenerator(
     googleCredential,
@@ -182,6 +197,7 @@ export const parseGoogleCredential = (json: string) => {
   )
 }
 
+/** Parse glossary rows from CSV text or bytes, returning a failure result for invalid input. */
 export const parseGlossaryCSV = (csv: string | Buffer<ArrayBufferLike> | Uint8Array<ArrayBufferLike>) => {
   return csvParserGenerator(
     glossary,

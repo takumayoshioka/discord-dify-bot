@@ -21,6 +21,10 @@ export type DifyKind = "translation" | "dajare"
 
 const requestURL = "chat-messages"
 
+/**
+ * Build the Dify chat-messages endpoint from the configured base URL.
+ * @throws {TypeError} If the URL is invalid.
+ */
 export const getWorkflowURL = () => {
   return new URL(requestURL, `${env.BASE_URL}/`)
 }
@@ -34,6 +38,7 @@ const apiKeySwitch = (kind: DifyKind) => {
   }
 }
 
+/** Build JSON headers with a bearer token for the selected bot when configured. */
 export const createRequestHeader = (kind: DifyKind) => {
   const headers = new Headers({
     "Content-Type": "application/json"
@@ -144,6 +149,11 @@ const difyRequestBody = async (
   }
 }
 
+/**
+ * Send a blocking Dify chat request for the selected bot.
+ * @returns The answer or a failure report for timeout, HTTP, retry, or response-format errors. A timeout leaves the request running.
+ * @throws {DifyEmptyMsg} If the validated answer is empty.
+ */
 export const difyRequest = async (kind: DifyKind, message: string) => {
   return await setTimeoutRaceWithDify(difyRequestBody(kind, message), 15_000)
 }

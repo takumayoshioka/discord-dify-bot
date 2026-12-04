@@ -137,6 +137,7 @@ const interactionResetChDB = async (
 
 // slash command interaction
 // TODO: refine messages for users
+/** Dispatch error-report channel management slash commands. */
 export const botErrorCommandsInteraction = async (
   interaction: Interaction
 ) => {

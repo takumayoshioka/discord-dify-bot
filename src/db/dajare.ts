@@ -17,11 +17,15 @@ export class DajareSetFailure extends Error { };
 export class DajareRemoveFailure extends Error { };
 
 class DajareDBImple extends CoreDB<RawDajareDB> {
+  /** Open the Dajare channel database. Call `init` before use. */
   static open = async (path: string) => {
     return new DajareDBImple(await openDB(path), DAJARE_DB_TABLE)
   }
 
-  // initialize DB
+  /**
+   * Create the Dajare channel table if needed.
+   * @throws {DBError} If table creation fails.
+   */
   init = async () => {
     try {
       await this.db.schema
@@ -35,7 +39,10 @@ class DajareDBImple extends CoreDB<RawDajareDB> {
     }
   }
 
-  // enqueue row into DB
+  /**
+   * Enable Dajare replies in the given channel.
+   * @throws {DajareSetFailure} If the channel is already registered.
+   */
   enqueue = async (
     channel_id: string,
   ) => {
@@ -55,7 +62,10 @@ class DajareDBImple extends CoreDB<RawDajareDB> {
       .execute()
   }
 
-  // delete already sent content
+  /**
+   * Disable Dajare replies in the given channel.
+   * @throws {DajareRemoveFailure} If the deletion affects other than one row.
+   */
   dequeue = async (channel_id: string) => {
     const deleteRes = await this.db
       .deleteFrom(DAJARE_DB_TABLE)
@@ -67,6 +77,7 @@ class DajareDBImple extends CoreDB<RawDajareDB> {
     }
   }
 
+  /** Check whether a channel is registered for Dajare replies. */
   checkTarget = async (channel_id: string) => {
     const res = await this.db
       .selectFrom(DAJARE_DB_TABLE)
@@ -80,7 +91,7 @@ class DajareDBImple extends CoreDB<RawDajareDB> {
     return false
   }
 
-  // return first channel
+  /** Return one registered channel ID, or `undefined` if none exists. */
   getFirst = async () => {
     const ch = await this.db
       .selectFrom(DAJARE_DB_TABLE)
@@ -91,7 +102,7 @@ class DajareDBImple extends CoreDB<RawDajareDB> {
     return ch.channel_id
   }
 
-  // return all dajare channels
+  /** List all channels registered for Dajare replies. */
   getAll = async () => {
     const table = await this.db
       .selectFrom(DAJARE_DB_TABLE)

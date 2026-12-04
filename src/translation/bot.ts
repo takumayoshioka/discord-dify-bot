@@ -186,6 +186,7 @@ class MessageSender {
 export class TranslationBot extends CoreBot<MessageErrorReport> {
   private sender = new MessageSender()
 
+  /** Register the ready, mirror, command, and reaction handlers. */
   setEventHandlers = () => {
     this.client.once(Events.ClientReady, this.wrapper(this.login))
     this.client.on(Events.MessageCreate, this.wrapper(this.transferMessage))
