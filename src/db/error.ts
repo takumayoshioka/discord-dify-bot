@@ -17,10 +17,15 @@ export class ErrorSetFailure extends Error { };
 export class ErrorRemoveFailure extends Error { };
 
 class ErrorChannelDBImpl extends CoreDB<RawErrorChannelDB> {
+  /** Open the error-report channel database. Call `init` before use. */
   static open = async (path: string) => {
     return new ErrorChannelDBImpl(await openDB(path), ERROR_CHANNEL_DB)
   }
 
+  /**
+   * Create the error-report channel table if needed.
+   * @throws {DBError} If table creation fails.
+   */
   init = async () => {
     try {
       await this.db.schema
@@ -29,11 +34,15 @@ class ErrorChannelDBImpl extends CoreDB<RawErrorChannelDB> {
         .addColumn("id", "integer", (col) => col.primaryKey())
         .addColumn("channel_id", "text", (col) => col.notNull())
         .execute()
-    } catch (_) {
-      dbError("initializing Error DB")
+    } catch (err) {
+      return dbError("initializing Error DB", err)
     }
   }
 
+  /**
+   * Configure the error-report channel.
+   * @throws {ErrorSetFailure} If a channel is already configured.
+   */
   enqueue = async (channel_id: string) => {
     const existingID = await this.db
       .selectFrom(ERROR_CHANNEL_DB)
@@ -50,6 +59,10 @@ class ErrorChannelDBImpl extends CoreDB<RawErrorChannelDB> {
       .execute()
   }
 
+  /**
+   * Remove the configured error-report channel by ID.
+   * @throws {ErrorRemoveFailure} If the deletion affects other than one row.
+   */
   dequeue = async (channel_id: string) => {
     const deleteRes = await this.db
       .deleteFrom(ERROR_CHANNEL_DB)
@@ -61,6 +74,10 @@ class ErrorChannelDBImpl extends CoreDB<RawErrorChannelDB> {
     }
   }
 
+  /**
+   * Get the configured error-report channel ID.
+   * @throws {NoErrorReportChannel} If no channel is configured.
+   */
   getFirst = async () => {
     const id = await this.db
       .selectFrom(ERROR_CHANNEL_DB)

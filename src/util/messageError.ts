@@ -8,6 +8,8 @@ export type MessageErrorReportBase<T extends ErrorReport> = T & {
 }
 
 export type MessageErrorReport = MessageErrorReportBase<DifyErrorReport>
+
+/** Add the originating Discord channel ID and message URL to a Dify error report. */
 export const difyErrorToMessageError = (
   report: DifyErrorReport,
   message: Message

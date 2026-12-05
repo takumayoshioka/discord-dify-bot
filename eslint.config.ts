@@ -44,7 +44,8 @@ export default defineConfig([
           ignoreRestSiblings: true,
         },
       ],
-      "@typescript-eslint/no-floating-promises": "error"
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-deprecated": "error"
     },
   },
 ])

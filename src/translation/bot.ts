@@ -16,9 +16,9 @@ import {
 } from "discord.js"
 
 import {
-  JsonResultError,
+  ZodResultError,
   parseAttachmentFiles
-} from "#src/util/jsonFormat"
+} from "#src/util/zodFormat"
 import {
   difyRequest,
   type DifyKind,
@@ -27,7 +27,8 @@ import {
 import {
   connectDB,
   messageDB,
-  type TranslationDirection
+  glossaryDB,
+  type TranslationDirection,
 } from "#src/db/manager"
 import { CoreBot } from "#src/util/bot"
 import { botConnectionCommandsInteraction, commands } from "./commands.js"
@@ -49,9 +50,67 @@ const getAdditionalPrompt = (dir: TranslationDirection) => {
   })() + "\n翻訳するテキストは以下の通りです。\n"
 }
 
+const getAdditionalGlossaryRows = async (
+  message: string, dir: TranslationDirection
+) => {
+  switch (dir) {
+    case "ja-to-en": {
+      const chars = Array.from(message)
+      const prefixes: string[] = []
+      const singleCharRows = await Promise.all(chars.slice(0, -1).map((char, index) => {
+        const next = chars[index + 1]
+        if (next !== undefined) { prefixes.push(char + next) }
+        return glossaryDB.searchBySingleChar(char)
+      }))
+
+      const lastChar = chars.at(-1)
+      if (lastChar !== undefined) {
+        singleCharRows.push(await glossaryDB.searchBySingleChar(lastChar))
+      }
+
+      const prefixRows = prefixes.length === 0
+        ? []
+        : await glossaryDB.searchByTwoCharPrefixes(prefixes)
+
+      return [...singleCharRows.flat(), ...prefixRows]
+    }
+
+    case "en-to-ja": {
+      const words = message.toLowerCase().split(/\s+/)
+      if (words.length === 0) { return [] }
+
+      return await glossaryDB.searchByWord(words)
+    }
+  }
+}
+
+const getAdditionalGlossary = async (
+  message: string, dir: TranslationDirection
+) => {
+  const selectedRows = await getAdditionalGlossaryRows(message, dir)
+
+  if (selectedRows.length === 0) { return "" }
+
+  return "\n\n【翻訳に使用する用語集】\n"
+    + selectedRows.map(
+      ({ ja, en, hiragana, katakana, ja_abb, en_abb }) => {
+        const additionalJa = [hiragana, katakana, ja_abb].filter((s) => s).join(",")
+        const wordJa = (additionalJa.length === 0)
+          ? ja : `${ja}（${additionalJa}）`
+
+        const wordEn = (en_abb) ? `${en} (${en_abb})` : en
+
+        return `${wordJa}, ${wordEn}`
+      }
+    ).join("\n")
+}
+
 const translate = async (message: string, dir: TranslationDirection) => {
   return await difyRequest(
-    "translation", getAdditionalPrompt(dir) + message
+    "translation",
+    getAdditionalPrompt(dir)
+    + message
+    + await getAdditionalGlossary(message, dir)
   )
 }
 
@@ -85,47 +144,45 @@ class MessageSender {
 
   // send translated messages from message database
   // waitingChannelIDs must have targetChannel.id in this function
-  sendTranslatedContentBody = async (targetChannel: TextChannel) => {
+  private sendTranslatedContentBody = async (targetChannel: TextChannel) => {
     const row = await messageDB.getTranslatedContent(targetChannel.id)
 
-    if (!row) {
-      this.waitingChannelIDs.delete(targetChannel.id)
-      return
-    }
-    if (!(row.translated_content) && row.translated_content !== "") {
-      this.waitingChannelIDs.delete(targetChannel.id)
-      return
-    }
+    if (!row || row.translated_content === null) { return }
 
     const webhook = await getWebhook(targetChannel)
     const files = parseAttachmentFiles(row.attachment_json)
     switch (files.status) {
       case ("Success"): {
-        await webhook.send({
-          content: row.translated_content,
-          files: files.result,
-          username: row.display_name,
-          avatarURL: row.avatar_url,
-        })
+        try {
+          await webhook.send({
+            content: row.translated_content,
+            files: files.result,
+            username: row.display_name,
+            avatarURL: row.avatar_url,
+          })
+        } finally {
+          await messageDB.dequeue(row.id)
+        }
 
-        await messageDB.dequeue(row.id)
         await this.sendTranslatedContentBody(targetChannel)
         break
       }
 
       case ("Failure"): {
         await messageDB.dequeue(row.id)
-        throw new JsonResultError("Parsing Json Attachment", files.errorReport)
+        throw new ZodResultError("Parsing Json Attachment", files.errorReport)
       }
     }
   }
 
   sendTranslatedContent = async (targetChannel: TextChannel) => {
-    if (this.waitingChannelIDs.has(targetChannel.id)) {
-      return
-    } else {
-      this.waitingChannelIDs.add(targetChannel.id)
+    if (this.waitingChannelIDs.has(targetChannel.id)) { return }
+
+    this.waitingChannelIDs.add(targetChannel.id)
+    try {
       await this.sendTranslatedContentBody(targetChannel)
+    } finally {
+      this.waitingChannelIDs.delete(targetChannel.id)
     }
   }
 }
@@ -133,6 +190,7 @@ class MessageSender {
 export class TranslationBot extends CoreBot<MessageErrorReport> {
   private sender = new MessageSender()
 
+  /** Register the ready, mirror, command, and reaction handlers. */
   setEventHandlers = () => {
     this.client.once(Events.ClientReady, this.wrapper(this.login))
     this.client.on(Events.MessageCreate, this.wrapper(this.transferMessage))
@@ -259,6 +317,11 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
       : await translate(content, target.direction)
 
     switch (translatedRes.status) {
+      case ("NoAnswer"): {
+        await messageDB.dequeue(rowID)
+        return
+      }
+
       case ("Success"): {
         await messageDB.setTranslatedContent(rowID, translatedRes.result)
         await this.sender.sendTranslatedContent(targetChannel)
@@ -267,22 +330,29 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
 
       case ("Failure"): {
         if (translatedRes.errorReport.name === "RETRY") {
-          await this.retryTimestamp(message.createdTimestamp)
+          await this.retryTimestamp()
           const retryTranslatedRes = await translate(content, target.direction)
           switch (retryTranslatedRes.status) {
+            case ("NoAnswer"): {
+              await messageDB.dequeue(rowID)
+              return
+            }
+
             case ("Success"): {
               await messageDB.setTranslatedContent(rowID, retryTranslatedRes.result)
               await this.sender.sendTranslatedContent(targetChannel)
-              break
+              return
             }
 
             case ("Failure"): {
-              void this.retry()
+              await messageDB.dequeue(rowID)
+              await this.retry()
               break
             }
           }
+        } else {
+          await messageDB.dequeue(rowID)
         }
-        await messageDB.dequeue(rowID)
         await this.portErrorReport(
           difyErrorToMessageError(translatedRes.errorReport, message))
         break
@@ -313,6 +383,11 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
 
     const translatedRes = await translate(message.content, dir)
     switch (translatedRes.status) {
+      case ("NoAnswer"): {
+        await interaction.deleteReply()
+        return
+      }
+
       case ("Success"): {
         await interaction.editReply(translatedRes.result)
         break
@@ -320,16 +395,21 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
 
       case ("Failure"): {
         if (translatedRes.errorReport.name === "RETRY") {
-          await this.retryTimestamp(message.createdTimestamp)
+          await this.retryTimestamp()
           const retryTranslatedRes = await translate(message.content, dir)
           switch (retryTranslatedRes.status) {
+            case ("NoAnswer"): {
+              await interaction.deleteReply()
+              return
+            }
+
             case ("Success"): {
               await interaction.editReply(retryTranslatedRes.result)
-              break
+              return
             }
 
             case ("Failure"): {
-              void this.retry()
+              await this.retry()
               break
             }
           }
@@ -346,6 +426,7 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
   protected replyByEmoji = async (
     reaction: MessageReaction | PartialMessageReaction,
     _user: User | PartialUser) => {
+    const requestedAt = Date.now()
     if (reaction.partial) { reaction = await reaction.fetch() }
 
     const translationDirection =
@@ -366,12 +447,16 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
     const targetChannel = message.channel
     if (!targetChannel.isSendable()) { return }
 
-    await this.updateTimestamp(Date.now())
+    await this.updateTimestamp(requestedAt)
 
     // get translation result
     const translatedRes = await translate(message.content, translationDirection)
 
     switch (translatedRes.status) {
+      case ("NoAnswer"): {
+        return
+      }
+
       case ("Success"): {
         await targetChannel.send({
           content: translatedRes.result,
@@ -388,9 +473,13 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
 
       case ("Failure"): {
         if (translatedRes.errorReport.name === "RETRY") {
-          await this.retryTimestamp(message.createdTimestamp)
+          await this.retryTimestamp()
           const retryTranslatedRes = await translate(message.content, translationDirection)
           switch (retryTranslatedRes.status) {
+            case ("NoAnswer"): {
+              return
+            }
+
             case ("Success"): {
               await targetChannel.send({
                 content: retryTranslatedRes.result,
@@ -402,11 +491,11 @@ export class TranslationBot extends CoreBot<MessageErrorReport> {
                   repliedUser: false
                 },
               })
-              break
+              return
             }
 
             case ("Failure"): {
-              void this.retry()
+              await this.retry()
               break
             }
           }

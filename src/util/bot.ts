@@ -4,24 +4,37 @@ import {
   type Client,
   type SlashCommandOptionsOnlyBuilder
 } from "discord.js"
-import { ResultError, type ErrorReport } from "#src/util/result"
+import { type ErrorReport } from "#src/util/result"
 import { errorDB } from "#src/db/manager"
 import { botErrorCommandsInteraction, commands } from "#src/util/commands"
-import { DBError } from "#src/db/common"
-import { DifyEmptyMsg, JsonResultError } from "#src/util/jsonFormat"
-import { detachVoidPromise, sleep } from "#src/util/utilities"
+import { detachVoidPromise, InternalError, sleep } from "#src/util/utilities"
 import { difyRequest, type DifyKind } from "#src/util/difyURL"
 
-class BotError extends Error {
+class BotError extends InternalError {
   from: string
-  constructor(name: string, from: string) {
+  constructor(name: string, from: string, cause?: Error) {
     super(name)
     this.from = from
+    this.cause = cause
+  }
+
+  override toString = () => {
+    const errMsg = (this.cause && this.cause instanceof Error)
+      ? `:\n\`\`\n${this.cause?.toString()}\n\`\`\`` : ""
+    return `Bot Error comes from ${this.from}${errMsg}`
   }
 }
 
-export const botError = (from: string) => {
-  throw new BotError("Internal Bot Error", from)
+/**
+ * Raise an internal bot error with operation context and the original error when available.
+ * @throws {BotError} Always.
+ */
+export const botError = (from: string, err: unknown) => {
+  throw new BotError(
+    "Internal Bot Error",
+    from,
+    (err instanceof Error) ? err : undefined
+  )
 }
 
 type ErrorReporter<T extends ErrorReport> =
@@ -29,23 +42,20 @@ type ErrorReporter<T extends ErrorReport> =
   ((message: string) => Promise<void>)
 
 const DIFY_TIMEOUT = 8_000
-const DIFY_RETRY_TIMEOUT = 120_000
+const DIFY_RETRY_TIMEOUT = 60_000
 
 type RetryState = "Running" | "HalfClosed" | "Closed"
 
-const retryTimeDefault = 4 * 60 * 60 * 1_000
+const retryTimeDefault = 60 * 60 * 1_000
 const retryTimeMap = new Map<RetryState, number>([
-  ["Running", 1 * 60 * 60 * 1_000],
-  ["HalfClosed", 4 * 60 * 60 * 1_000],
-  ["Closed", 4 * 60 * 60 * 1_000],
+  ["Running", 5 * 60 * 1_000],
+  ["HalfClosed", 15 * 60 * 1_000],
+  ["Closed", 60 * 60 * 1_000],
 ])
 
 const retryRequest = async (kind: DifyKind) => {
   const res = await difyRequest(kind, "接続テスト")
-  switch (res.status) {
-    case ("Success"): { return true }
-    case ("Failure"): { return false }
-  }
+  return res.status !== "Failure"
 }
 
 class RetryStateMachine {
@@ -61,39 +71,34 @@ class RetryStateMachine {
     if (this.cooldown) { return }
     this.cooldown = true
     const retryTime = retryTimeMap.get(this.state) ?? retryTimeDefault
-    switch (this.state) {
-      case ("Running"): {
+    try {
+      if (this.state === "Running") {
         this.state = "HalfClosed"
         await this.leave()
-        break
-      }
-
-      case ("HalfClosed"): {
+      } else {
         this.state = "Closed"
-        break
       }
-
-      case ("Closed"): {
-        this.state = "Closed"
-        break
-      }
+    } finally {
+      this.scheduleRecovery(retryTime)
     }
-    await this.setRetryCooldown(this.getKind(), retryTime)
   }
 
-  private stepSuccess = () => { this.state = "Running" }
-
-  setRetryCooldown = async (kind: DifyKind, retryTime: number) => {
-    await sleep(retryTime)
-
-    if (this.state === "Running") { return }
-    const isRetry = await retryRequest(kind)
-    this.cooldown = false
-    if (isRetry) {
-      this.stepSuccess()
+  private scheduleRecovery = detachVoidPromise(async (retryTime: number) => {
+    const recovered = await this.checkRecovery(retryTime)
+    if (recovered) {
+      this.state = "Running"
       await this.recover()
     } else {
       await this.stepFailure()
+    }
+  })
+
+  private checkRecovery = async (retryTime: number) => {
+    try {
+      await sleep(retryTime)
+      return await retryRequest(this.getKind())
+    } finally {
+      this.cooldown = false
     }
   }
 
@@ -109,6 +114,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     () => this.recover()
   )
 
+  /** Bind a Discord client and optionally enable shared error-command handlers. */
   constructor(
     protected readonly client: Client<boolean>,
     protected readonly initFlag: boolean
@@ -134,8 +140,8 @@ export abstract class CoreBot<T extends ErrorReport> {
     }
   }
 
-  protected retryTimestamp = async (timestamp: number) => {
-    this.lastTimestamp = timestamp + DIFY_RETRY_TIMEOUT
+  protected retryTimestamp = async () => {
+    this.lastTimestamp += DIFY_RETRY_TIMEOUT
     await sleep(DIFY_TIMEOUT + DIFY_RETRY_TIMEOUT)
   }
 
@@ -143,6 +149,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     await this.circuitBreaker.stepFailure()
   }
 
+  /** Indicate whether the bot circuit breaker allows event processing. */
   get running() {
     return (this.circuitBreaker.running)
   }
@@ -151,6 +158,7 @@ export abstract class CoreBot<T extends ErrorReport> {
     this.client.on(Events.InteractionCreate, detachVoidPromise(botErrorCommandsInteraction))
   }
 
+  /** Register bot event handlers and any enabled shared error-command handlers. */
   init = () => {
     if (this.initFlag) { this.coreInit() }
     this.setEventHandlers()
@@ -183,24 +191,8 @@ export abstract class CoreBot<T extends ErrorReport> {
         try {
           await f(...args)
         } catch (err) {
-          if (err instanceof BotError) {
-            await this.portErrorReport(
-              `Bot Error comes from ${err.from}:\n\`\`\`\n${err}\n\`\`\``
-            )
-          } else if (err instanceof DBError) {
-            await this.portErrorReport(
-              `DB Error comes from ${err.from}:\n\`\`\`\n${err}\n\`\`\``
-            )
-          } else if (err instanceof JsonResultError) {
-            await this.portErrorReport(
-              `${err.report.name}: ${err.report.message}\n\`\`\`\n${err.report.raw}\n\`\`\``
-            )
-          } else if (err instanceof ResultError) {
-            await this.portErrorReport(
-              `${err.report.name}: ${err.report.message}`
-            )
-          } else if (err instanceof DifyEmptyMsg) {
-            return
+          if (err instanceof InternalError) {
+            await this.portErrorReport(err.toString())
           } else {
             await this.portErrorReport(
               `External Error:\n\`\`\`\n` + String(err) + `\n\`\`\``
@@ -233,6 +225,7 @@ const botSetupOne = <C extends CoreBot<never>>(
   return new BotClass(client, head)
 }
 
+/** Build keyed bot initializers and command lists. The first list includes the shared error commands. */
 export const botSetup = <
   const T extends Record<string, {
     BotClass: new (...args: CoreBotArgs) => CoreBot<never>,
@@ -245,7 +238,7 @@ export const botSetup = <
   }> = {}
   Object.entries(settings).forEach(([key, setting], index) => {
     const head = (index === 0)
-    const bot = botSetupOne(setting.BotClass, setting.client, true)
+    const bot = botSetupOne(setting.BotClass, setting.client, head)
     const cmds = head ? [...bot.commands, ...commands] : bot.commands
     res[key] = { init: bot.init, commands: cmds }
   })

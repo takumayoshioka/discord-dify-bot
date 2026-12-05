@@ -1,6 +1,18 @@
 # database
 db/*
 
+# json
+**/*.json
+!.vscode/launch.json
+!credential_example.json
+
+# md
+**/*.md
+!README.md
+
+# csv
+**/*.csv
+
 # build
 /build
 

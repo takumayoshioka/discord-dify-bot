@@ -25,11 +25,15 @@ export type TranslationTarget = {
 }
 
 class ConnectDBImpl extends CoreDB<RawConnectDB> {
+  /** Open the channel-pair database. Call `init` before use. */
   static open = async (path: string) => {
     return new ConnectDBImpl(await openDB(path), CONNECT_DB_TABLE)
   }
 
-  // initialize DB
+  /**
+   * Create the channel-pair table if needed.
+   * @throws {DBError} If table creation fails.
+   */
   init = async () => {
     try {
       await this.db.schema
@@ -39,12 +43,15 @@ class ConnectDBImpl extends CoreDB<RawConnectDB> {
         .addColumn("ja_channel_id", "text", (col) => col.notNull())
         .addColumn("en_channel_id", "text", (col) => col.notNull())
         .execute()
-    } catch (_) {
-      return dbError("initializing connection db")
+    } catch (err) {
+      return dbError("initializing connection db", err)
     }
   }
 
-  // return pair opponent 
+  /**
+   * Resolve the peer channel and translation direction from either channel ID.
+   * @returns The translation target, or `undefined` if the channel is unpaired.
+   */
   getTargetChannel = async (
     channelID: string
   ): Promise<TranslationTarget | undefined> => {
@@ -81,7 +88,10 @@ class ConnectDBImpl extends CoreDB<RawConnectDB> {
     return targetChannelIDDir
   }
 
-  // enqueue row into DB
+  /**
+   * Pair a Japanese channel with an English channel for bidirectional translation.
+   * @throws {ChannelConnectionFailure} If the IDs match or either channel is already paired.
+   */
   enqueue = async (
     ja_channel_id: string,
     en_channel_id: string,
@@ -107,7 +117,10 @@ class ConnectDBImpl extends CoreDB<RawConnectDB> {
       .execute()
   }
 
-  // delete already sent content
+  /**
+   * Remove a channel pair by its IDs in either order.
+   * @throws {ChannelDisconnectionFailure} If the deletion affects other than one row.
+   */
   dequeue = async (ja_channel_id: string, en_channel_id: string) => {
     const deleteRes = await this.db
       .deleteFrom(CONNECT_DB_TABLE)
@@ -129,7 +142,7 @@ class ConnectDBImpl extends CoreDB<RawConnectDB> {
     }
   }
 
-  // return first channel pairs
+  /** Return one configured pair, or `undefined` if none exists. */
   getFirst = async () => {
     const pair = await this.db
       .selectFrom(CONNECT_DB_TABLE)
@@ -143,7 +156,7 @@ class ConnectDBImpl extends CoreDB<RawConnectDB> {
     }
   }
 
-  // return all channel pairs
+  /** List all Japanese and English channel pairs. */
   getAll = async () => {
     const table = await this.db
       .selectFrom(CONNECT_DB_TABLE)
