@@ -13,7 +13,6 @@ const GLOSSARY_DB_TABLE = "glossary_table"
 const SINGLE_GLOSSARY_DB_TABLE = "single_glossary_table"
 const ENGLISH_KEYWORDS_DB_TABLE = "english_keywords_table"
 
-let glossaryCSVPath: string
 const credentialPath = env.GOOGLE_CREDENTIAL
 
 export type CoreGlossaryRow = {
@@ -89,10 +88,16 @@ const initGlossaryTable = (
 }
 
 class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
+  private constructor(
+    db: Kysely<RawGlossaryDB>,
+    private readonly glossaryCSVPath: string,
+  ) {
+    super(db, GLOSSARY_DB_TABLE)
+  }
+
   /** Open the glossary database and set the CSV path to `Glossary.csv` beside it. Call `init` before use. */
   static open = async (path: string) => {
-    glossaryCSVPath = join(dirname(path), "Glossary.csv")
-    return new GlossaryDBImple(await openDB(path), GLOSSARY_DB_TABLE)
+    return new GlossaryDBImple(await openDB(path), join(dirname(path), "Glossary.csv"))
   }
 
   /**
@@ -112,7 +117,7 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
         .addColumn("keyword", "text", (col) => col.notNull())
         .execute()
 
-      await this.readCSV()
+      await this.readCSV(true)
       await this.createIndex()
     } catch (err) {
       return dbError(`initializing glossary db`, err)
@@ -123,10 +128,14 @@ class GlossaryDBImple extends CoreDB<RawGlossaryDB> {
    * Attempt to refresh the CSV from Google Sheets, then replace glossary rows and keyword mappings from the local CSV.
    * @throws {ZodResultError} If the local CSV is invalid.
    */
-  readCSV = async () => {
-    await updateSheetCSV(glossaryCSVPath, credentialPath)
+  readCSV = async (useSavedCSVOnFailure = false) => {
+    await updateSheetCSV(this.glossaryCSVPath, credentialPath).catch((error: unknown) => {
+      if (!useSavedCSVOnFailure) { throw error }
 
-    const parsedCSV = parseGlossaryCSV(await readFile(glossaryCSVPath))
+      console.warn("Could not refresh the glossary from Google Sheets. Trying the saved CSV.")
+    })
+
+    const parsedCSV = parseGlossaryCSV(await readFile(this.glossaryCSVPath))
 
     let csvRows
     switch (parsedCSV.status) {

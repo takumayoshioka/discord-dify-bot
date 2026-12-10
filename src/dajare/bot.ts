@@ -6,16 +6,13 @@ import {
   type OmitPartialGroupDMChannel,
 } from "discord.js"
 
-import {
-  difyRequest,
-  type DifyKind,
-} from "#src/util/difyURL"
+import { dajareBackend } from "#src/dajare/backend"
 import {
   dajareDB
 } from "#src/db/manager"
 import { CoreBot } from "#src/util/bot"
 import { botDajareCommandsInteraction, commands } from "#src/dajare/commands"
-import { type MessageErrorReport, difyErrorToMessageError } from "#src/util/messageError"
+import { type MessageErrorReport, withMessageContext } from "#src/util/messageError"
 
 const NOT_DAJARE = "NO"
 
@@ -23,11 +20,9 @@ const isTextChannel = (channel: Channel): channel is TextChannel => {
   return channel instanceof TextChannel
 }
 
-const evaluate = async (message: string) => {
-  return await difyRequest("dajare", message)
-}
-
 export class DajareBot extends CoreBot<MessageErrorReport> {
+  protected readonly backend = dajareBackend
+
   /** Register the ready, Dajare reply, and Dajare command handlers. */
   setEventHandlers = () => {
     this.client.once(Events.ClientReady, this.wrapper(this.login))
@@ -36,9 +31,8 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
   }
 
   commands = commands
-  protected kind: DifyKind = "dajare"
 
-  /** Format a Dify failure with its Discord channel and message link. */
+  /** Format a backend failure with its Discord channel and message link. */
   errorReportToMessage = (report: MessageErrorReport) => {
     const raw = (report.raw === undefined)
       ? "" : `\n\`\`\`\n${report.raw}\n\`\`\``
@@ -69,7 +63,7 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
     await this.notify("ただいま戻りました。")
   }
 
-  /** Evaluate eligible messages in registered text channels and reply when Dify identifies a pun. */
+  /** Evaluate eligible messages in registered text channels and reply when the backend identifies a pun. */
   dajareBotReply = async (
     message: OmitPartialGroupDMChannel<Message<boolean>>
   ) => {
@@ -92,7 +86,7 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
     await this.updateTimestamp(message.createdTimestamp)
 
     // get evaluation result
-    const evaluateRes = await evaluate(content)
+    const evaluateRes = await this.backend.evaluate(content)
 
     switch (evaluateRes.status) {
       case ("NoAnswer"): {
@@ -114,7 +108,7 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
       case ("Failure"): {
         if (evaluateRes.errorReport.name === "RETRY") {
           await this.retryTimestamp()
-          const retryEvaluateRes = await evaluate(content)
+          const retryEvaluateRes = await this.backend.evaluate(content)
           switch (retryEvaluateRes.status) {
             case ("NoAnswer"): {
               return
@@ -138,7 +132,7 @@ export class DajareBot extends CoreBot<MessageErrorReport> {
           }
         }
         await this.portErrorReport(
-          difyErrorToMessageError(evaluateRes.errorReport, message))
+          withMessageContext(evaluateRes.errorReport, message))
         break
       }
     }

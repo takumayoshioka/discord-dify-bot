@@ -8,7 +8,6 @@ import { type ErrorReport } from "#src/util/result"
 import { errorDB } from "#src/db/manager"
 import { botErrorCommandsInteraction, commands } from "#src/util/commands"
 import { detachVoidPromise, InternalError, sleep } from "#src/util/utilities"
-import { difyRequest, type DifyKind } from "#src/util/difyURL"
 
 class BotError extends InternalError {
   from: string
@@ -53,16 +52,11 @@ const retryTimeMap = new Map<RetryState, number>([
   ["Closed", 60 * 60 * 1_000],
 ])
 
-const retryRequest = async (kind: DifyKind) => {
-  const res = await difyRequest(kind, "接続テスト")
-  return res.status !== "Failure"
-}
-
 class RetryStateMachine {
   private cooldown = false
   constructor(
     private state: RetryState,
-    private getKind: () => DifyKind,
+    private checkBackend: () => Promise<boolean>,
     private leave: () => Promise<void>,
     private recover: () => Promise<void>
   ) { }
@@ -96,7 +90,7 @@ class RetryStateMachine {
   private checkRecovery = async (retryTime: number) => {
     try {
       await sleep(retryTime)
-      return await retryRequest(this.getKind())
+      return await this.checkBackend()
     } finally {
       this.cooldown = false
     }
@@ -107,23 +101,24 @@ class RetryStateMachine {
 
 export abstract class CoreBot<T extends ErrorReport> {
   private lastTimestamp: number
-  private readonly circuitBreaker = new RetryStateMachine(
-    "Running",
-    () => this.kind,
-    () => this.leave(),
-    () => this.recover()
-  )
+  private readonly circuitBreaker: RetryStateMachine
 
   /** Bind a Discord client and optionally enable shared error-command handlers. */
   constructor(
     protected readonly client: Client<boolean>,
-    protected readonly initFlag: boolean
+    protected readonly initFlag: boolean,
   ) {
     this.lastTimestamp = Date.now()
+    this.circuitBreaker = new RetryStateMachine(
+      "Running",
+      () => this.backend.checkConnection(),
+      () => this.leave(),
+      () => this.recover(),
+    )
   }
 
+  protected abstract readonly backend: { checkConnection: () => Promise<boolean> }
   protected abstract setEventHandlers: () => void
-  protected abstract kind: DifyKind
   protected abstract leave: () => Promise<void>
   protected abstract recover: () => Promise<void>
 
@@ -217,14 +212,6 @@ export abstract class CoreBot<T extends ErrorReport> {
 
 type CoreBotArgs = ConstructorParameters<typeof CoreBot<ErrorReport>>
 
-const botSetupOne = <C extends CoreBot<never>>(
-  BotClass: new (...args: CoreBotArgs) => C,
-  client: Client<boolean>,
-  head: boolean
-) => {
-  return new BotClass(client, head)
-}
-
 /** Build keyed bot initializers and command lists. The first list includes the shared error commands. */
 export const botSetup = <
   const T extends Record<string, {
@@ -238,7 +225,7 @@ export const botSetup = <
   }> = {}
   Object.entries(settings).forEach(([key, setting], index) => {
     const head = (index === 0)
-    const bot = botSetupOne(setting.BotClass, setting.client, head)
+    const bot = new setting.BotClass(setting.client, head)
     const cmds = head ? [...bot.commands, ...commands] : bot.commands
     res[key] = { init: bot.init, commands: cmds }
   })

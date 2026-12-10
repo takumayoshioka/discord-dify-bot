@@ -1,3 +1,4 @@
+import { env } from "#src/env"
 import {
   ApplicationCommandType,
   SlashCommandBuilder,
@@ -16,6 +17,7 @@ import {
   glossaryDB
 } from "#src/db/manager"
 import { botError } from "#src/util/bot"
+import { readTranslationPrompt, type PromptResult } from "#src/backend/prompt"
 
 const CONNECT_COMMAND_NAME = "connect"
 const DISCONNECT_COMMAND_NAME = "disconnect"
@@ -24,6 +26,7 @@ const SHOW_ALL_COMMAND_NAME = "show-all"
 const RESET_CHANNEL_DB_COMMAND_NAME = "reset-ch"
 const RESET_MESSAGE_DB_COMMAND_NAME = "reset-msg"
 const UPDATE_GLOSSARY_COMMAND_NAME = "update-glossary"
+const UPDATE_TRANSLATION_PROMPT_COMMAND_NAME = "update-translation-prompt"
 
 const CONNECT_DISCONNECT_OPTION = { ja: "ja", en: "en" }
 const SHOW_TARGET_OPTION = "ch"
@@ -99,6 +102,12 @@ const translateMessageCommand = new ContextMenuCommandBuilder()
 const updateGlossaryCommand = new SlashCommandBuilder()
   .setName(UPDATE_GLOSSARY_COMMAND_NAME)
   .setDescription("Update glossary")
+  .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
+
+const updateTranslationPromptCommand = new SlashCommandBuilder()
+  .setName(UPDATE_TRANSLATION_PROMPT_COMMAND_NAME)
+  .setDescription("Reload the translation prompt from Google Sheets")
+  .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
 
 export const commands = [
   translateMessageCommand,
@@ -108,7 +117,8 @@ export const commands = [
   showAllCommand,
   resetChDBCommand,
   resetMsgDBCommand,
-  updateGlossaryCommand
+  updateGlossaryCommand,
+  ...(env.TRANSLATION_BACKEND === "dify" ? [] : [updateTranslationPromptCommand]),
 ]
 
 const interactionConnect = async (
@@ -241,11 +251,12 @@ const interactionUpdateGlossary = async (
   }
 }
 
-// slash command interaction
-// TODO: refine messages for users
+export type PromptUpdateCommandResult = PromptResult | { status: "Busy" }
+
 /** Dispatch translation channel management slash commands. */
 export const botConnectionCommandsInteraction = async (
-  interaction: Interaction
+  interaction: Interaction,
+  updatePrompt: () => Promise<PromptUpdateCommandResult>,
 ) => {
   if (!interaction.isChatInputCommand()) { return }
 
@@ -282,6 +293,25 @@ export const botConnectionCommandsInteraction = async (
 
     case UPDATE_GLOSSARY_COMMAND_NAME: {
       await interactionUpdateGlossary(interaction)
+      break
+    }
+
+    case UPDATE_TRANSLATION_PROMPT_COMMAND_NAME: {
+      await interaction.deferReply()
+      const update = await updatePrompt()
+
+      if (update.status === "Busy") {
+        await interaction.editReply("Translation prompt update is already in progress.")
+        break
+      }
+      if (update.status === "Failure") {
+        const state = (await readTranslationPrompt()) === undefined
+          ? "Translation is waiting for a valid prompt."
+          : "Still using the previous translation prompt."
+        await interaction.editReply(`${update.errorReport.message} ${state}`)
+        break
+      }
+      await interaction.editReply("Translation prompt updated.")
       break
     }
 

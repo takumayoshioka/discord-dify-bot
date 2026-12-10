@@ -19,36 +19,24 @@ export type DifyErrorReport = {
   raw: string | undefined
 } | ZodFormatErrorReport
 
-export type DifyKind = "translation" | "dajare"
-
 const requestURL = "chat-messages"
 
 /**
  * Build the Dify chat-messages endpoint from the configured base URL.
  * @throws {TypeError} If the URL is invalid.
  */
-export const getWorkflowURL = () => {
-  return new URL(requestURL, `${env.BASE_URL}/`)
+export const getWorkflowURL = (baseUrl: string | undefined) => {
+  return new URL(requestURL, `${baseUrl?.replace(/\/+$/, "")}/`)
 }
 
-const apiKeySwitch = (kind: DifyKind) => {
-  switch (kind) {
-    case ("translation"):
-      return env.DIFY_API_KEY_TRANS
-    case ("dajare"):
-      return env.DIFY_API_KEY_DAJARE
-  }
-}
-
-/** Build JSON headers with a bearer token for the selected bot when configured. */
-export const createRequestHeader = (kind: DifyKind) => {
+const createRequestHeader = (apiKey: string | undefined) => {
   const headers = new Headers({
     "Content-Type": "application/json"
   })
 
   // set DIFY_API_KEY if it exists
-  const key = apiKeySwitch(kind)
-  if (key !== undefined) {
+  const key = apiKey?.trim()
+  if (key !== undefined && key.length > 0) {
     headers.set("Authorization", `Bearer ${key}`)
   }
 
@@ -64,12 +52,12 @@ const fetchDifyResponse = async (url: URL, options: RequestInit) => {
 }
 
 /**
- * Send a blocking Dify chat request for the selected bot.
+ * Send a blocking Dify chat request to the selected app.
  * @returns The answer, `NoAnswer` for a valid empty answer, or a failure report.
  */
-export const difyRequest = async (kind: DifyKind, message: string): Promise<DifyResult> => {
-  const url = getWorkflowURL()
-  const headers = createRequestHeader(kind)
+export const difyRequest = async (message: string, apiKey: string | undefined): Promise<DifyResult> => {
+  const url = getWorkflowURL(env.APP_ENV === "mock" ? env.MOCK_BASE_URL : env.DIFY_BASE_URL)
+  const headers = createRequestHeader(apiKey)
   const requestBody = JSON.stringify(createRequest(message))
   const signal = AbortSignal.timeout(requestTimeout)
   const result = await fetchDifyResponse(url, {

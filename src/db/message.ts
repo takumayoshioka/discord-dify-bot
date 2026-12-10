@@ -113,12 +113,9 @@ class MessageDBImpl extends CoreDB<RawMessageDB> {
       .execute()
   }
 
-  /**
-   * Peek at the oldest queued row for the destination channel.
-   * @returns The row, which may still have a null translation, or `undefined` for an empty queue.
-   */
+  /** Read the oldest queue entry for the destination channel, even if its translation is pending. */
   getTranslatedContent = async (
-    target_channel_id: string
+    target_channel_id: string,
   ) => {
     return await this.db
       .selectFrom(MSG_DB_TABLE)

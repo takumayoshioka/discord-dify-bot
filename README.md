@@ -1,12 +1,12 @@
-# Discord Bot with Dify
+# Discord Bots with OpenAI, Gemini and Dify
 
 ## Reply Bot (in the `dajare` directory)
 
 ### What This Bot Can Do
 
-#### Reply with Dify Responses
+#### Reply to Japanese puns
 
-This bot responds to messages in specified channels using a Dify chatflow.For example, if `dajare-ch` is configured as a target channel, the bot sends each message posted in `dajare-ch` to the Dify chatflow and replies with the chatflow's response. The bot is named `dajare` because the Dify chatflow it communicates with evaluates whether a message is a *dajare* (a Japanese pun).
+The bot evaluates messages in configured channels and replies to Japanese puns. The default backend is the Dify chatflow. An empty answer or the exact answer `NO` skips the reply.
 
 #### Slash Commands
 
@@ -23,7 +23,7 @@ This bot provides slash commands for managing channel configuration.
 
 #### Message Translation
 
-This bot translates a message using Dify chatflow. For example, suppose the channel random-ja is connected to random-en. This bot requests Dify chatflow to translate a message comes from random-ja. After that, this bot sends a translated response from Dify chatflow to random-en.
+This bot uses OpenAI by default to translate messages between connected Japanese and English channels. The request includes the target language, original text, and matching glossary entries.
 
 #### Slash Commands
 
@@ -33,6 +33,17 @@ This bot provides slash commands regarding channel connections.
 - Disconnect two channels via `/disconnect ja:[channel1] en:[channel2]`
 - Show the channel corresponding to `[channel]` via `/show-target ch:[channel]`
 - Show all connected channels via `/show-all`
+- Reload only the translation instructions via `/update-translation-prompt` (Manage Channels by default)
+
+#### Translation Instructions
+
+For OpenAI and Gemini, set `TRANSLATION_PROMPT_SHEET_RANGE` in the glossary spreadsheet, for example `'翻訳指示'!A1:A`. Write instructions down column A. The bot joins the rows with newlines, including blank rows, and preserves line breaks inside each cell. Use A2:A to skip a heading or A1 for an existing single-cell prompt. Run `/update-translation-prompt` to reload it.
+
+For direct Dajare requests, set `DAJARE_PROMPT_SHEET_RANGE` to its own range (e.g. `'ダジャレ指示'!A1:A`). Include the evaluation criteria and instruct the model to answer exactly `NO` for non-puns or supply the reply text. The bot refreshes these instructions on startup and saves them in `db/DajarePrompt.txt`. Dify apps manage their own instructions.
+
+The bot saves the last valid instructions in `db/TranslationPrompt.txt` and continues to use them if an update fails. If a prompt update is already in progress, wait for it to finish before retrying the command. If the bot has never loaded a valid prompt, text translation starts after the first successful update. During a Sheets outage at startup, the bot also attempts to use the saved glossary CSV. The `/update-glossary` command still updates the glossary separately.
+
+Translations that exceed Discord's message content limit are sent as a `translation.txt` attachment.
 
 #### Translation Triggered by Emoji Reaction
 
@@ -46,11 +57,16 @@ This bot replies a translated message if you reacts an original message with any
     - Discord token
     - Discord application id
     - Discord guild id
-    - Dify base url
-    - Dify API key
+    - Choose `openai`, `gemini` or `dify` independently with `TRANSLATION_BACKEND` (default `openai`) and `DAJARE_BACKEND` (default `dify`). Restart to apply changes.
+    - OpenAI uses `OPENAI_API_KEY` and `OPENAI_MODEL`. Gemini uses `GEMINI_API_KEY` and `GEMINI_MODEL`.
+    - Set `OPENAI_BASE_URL` to override `https://api.openai.com/v1` (include the API version). Set `GEMINI_BASE_URL` to override `https://generativelanguage.googleapis.com` (the SDK appends the API version). Blank values use these defaults.
+    - Dify uses `DIFY_BASE_URL` and the selected app's key: `DIFY_API_KEY_TRANS` for translation or `DIFY_API_KEY_DAJARE` for pun evaluation.
+    - Google Sheets settings from `.env.example`
 1. Run `make prod-up`
     - If `docker ps` includes `discord-translator`, your discord bot is running
     - Run `make prod-down` if you shutdown your bot
+
+Existing installations can rename `BASE_URL` to `DIFY_BASE_URL` in production and to `MOCK_BASE_URL` in mock mode, keeping its value. Both settings fall back to `BASE_URL` when omitted or blank. Mock mode routes all three providers through the mock server.
 
 ## Development Setup
 
@@ -63,8 +79,8 @@ This bot replies a translated message if you reacts an original message with any
 
 - Set `.env.dev`
   - Set `mock` to `APP_ENV`
-  - These enviroment variables do not include Dify API Key
-  - Base URL is required to connect a local mock server
+  - Provider API keys are optional in mock mode
+  - Set `MOCK_BASE_URL` to the local mock server URL (e.g. `http://localhost:3000/v1`). The server handles OpenAI, Gemini and Dify requests.
 - Run `npm run dev` or `make dev-up` to start bot
   - These command require a local mock server to be running
   - These process refer to `.env.dev`
@@ -81,5 +97,5 @@ This bot replies a translated message if you reacts an original message with any
 
 - Set `.env`
 - Run `npm run start` or `make prod-up` start bot
-  - This commands requires Dify Chatflow to be running
+  - Start the corresponding chatflow for each bot configured to use Dify
   - Run `make prod-down` to shutdown your bot

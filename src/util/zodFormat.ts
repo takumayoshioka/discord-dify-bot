@@ -58,6 +58,17 @@ const difyErrorResponse = z.object({
   code: z.string(),
 })
 
+const geminiTextParts = z.object({
+  parts: z.array(z.object({ text: z.string() })).nonempty(),
+})
+
+const geminiRequest = z.object({
+  contents: z.array(geminiTextParts).nonempty(),
+  systemInstruction: z.object({
+    parts: z.array(z.object({ text: z.string().min(1) })).nonempty(),
+  }),
+})
+
 const attachmentFile = z.object({
   attachment: z.url(),
   name: z.string()
@@ -78,9 +89,6 @@ export const glossaryColumnLength = csvHeader.length
 
 type JsonRequest = z.infer<typeof difyRequest>
 type JsonResponse = z.infer<typeof difyResponse>
-type JsonErrorResponse = z.infer<typeof difyErrorResponse>
-type JsonAttachmentFiles = z.infer<typeof jsonAttachmentFiles>
-type JsonGoogleCredential = z.infer<typeof googleCredential>
 type CSVGlossary = z.infer<typeof glossary>
 
 /** Build a blocking Dify chat request with the default Discord translator identity. */
@@ -114,9 +122,7 @@ export const getResponseMessage = (
   return request.answer
 }
 
-const jsonParserGenerator = <
-  T extends JsonRequest | JsonResponse | JsonErrorResponse | JsonAttachmentFiles | JsonGoogleCredential
->(format: z.ZodType<T>, json: string, payload: string)
+const jsonParserGenerator = <T>(format: z.ZodType<T>, json: string, payload: string)
   : ZodResult<T> => {
   try {
     const parsed = format.parse(JSON.parse(json))
@@ -154,6 +160,16 @@ const csvParserGenerator = <
 export const parseRequest = (json: string) => {
   return jsonParserGenerator(difyRequest, json, "parsing Request")
 }
+
+/** Parse the text-only Gemini request supported by the mock server. */
+export const parseGeminiRequest = (json: string) => {
+  return jsonParserGenerator(geminiRequest, json, "parsing Gemini Request")
+}
+
+/** Wrap an answer in the Gemini response shape used by the mock server. */
+export const createGeminiResponse = (text: string) => ({
+  candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }],
+})
 
 /** Parse Dify success-response JSON, accepting empty answers and returning a failure result for invalid input. */
 export const parseResponse = (json: string) => {
@@ -195,3 +211,10 @@ export const parseGlossaryCSV = (csv: string | Buffer<ArrayBufferLike> | Uint8Ar
     "parsing Glossary CSV"
   )
 }
+
+const openaiRequest = z.object({ input: z.string(), instructions: z.string(), model: z.string() })
+export const parseOpenAIRequest = (json: string) => jsonParserGenerator(openaiRequest, json, "parsing OpenAI request")
+export const createOpenAIResponse = (text: string) => ({
+  object: "response", status: "completed",
+  output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text, annotations: [] }] }],
+})
