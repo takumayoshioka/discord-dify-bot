@@ -24,12 +24,15 @@ const GEMINI_MOCK_PATH = /^\/v1beta\/models\/[^/]+:generateContent$/
 const respondToDify = (rawBody: string) => createResponse(getRequest(unwrap(parseRequest(rawBody))))
 
 const respondToGemini = (rawBody: string) => {
-  const { contents } = unwrap(parseGeminiRequest(rawBody))
-  const text = contents.flatMap(({ parts }) => parts.map(({ text }) => text)).join("")
+  const { contents, systemInstruction } = unwrap(parseGeminiRequest(rawBody))
+  const text = contents.flatMap(({ parts }) => parts.map(({ text }) => text)).join("") + "\n\n" + systemInstruction.parts.map(({ text }) => text).join("")
   return createGeminiResponse(text)
 }
 
-const respondToOpenAI = (rawBody: string) => createOpenAIResponse(unwrap(parseOpenAIRequest(rawBody)).input)
+const respondToOpenAI = (rawBody: string) => {
+  const response = unwrap(parseOpenAIRequest(rawBody))
+  return createOpenAIResponse(response.input + "\n\n" + response.instructions)
+}
 
 const responseFor = (path: string | undefined) => {
   if (path === requestURL.pathname) { return respondToDify }
