@@ -10,7 +10,6 @@ import {
   ErrorSetFailure,
   ErrorRemoveFailure,
   errorDB,
-  NoErrorReportChannel,
 } from "#src/db/manager"
 import { botError } from "#src/util/bot"
 
@@ -111,14 +110,10 @@ const interactionShowAll = async (
   try {
     await interaction.deferReply()
     const channelID = await errorDB.getFirst()
-    await interaction.editReply(`<#${channelID}>`)
+    await interaction.editReply(channelID === undefined ? "No error report channel" : `<#${channelID}>`)
   } catch (err) {
-    if (err instanceof NoErrorReportChannel) {
-      await interaction.editReply("No error report channel")
-    } else {
-      await interaction.editReply("Failure.")
-      return botError("show-error-ch command", err)
-    }
+    await interaction.editReply("Failure.")
+    return botError("show-error-ch command", err)
   }
 }
 

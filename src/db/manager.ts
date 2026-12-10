@@ -29,7 +29,6 @@ export {
   DajareRemoveFailure
 } from "#src/db/dajare"
 export {
-  NoErrorReportChannel,
   ErrorSetFailure,
   ErrorRemoveFailure
 } from "#src/db/error"

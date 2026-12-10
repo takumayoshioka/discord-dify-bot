@@ -163,18 +163,21 @@ export abstract class CoreBot<T extends ErrorReport> {
 
   // sends error message to specific channel 
   protected portErrorReport: ErrorReporter<T> = async (arg: T | string) => {
+    const message = typeof arg === "string" ? arg : this.errorReportToMessage(arg)
+
     const channelID = await errorDB.getFirst()
+    if (channelID === undefined) {
+      console.error(message)
+      return
+    }
+
     const channel =
       this.client.channels.cache.get(channelID) ??
       await this.client.channels.fetch(channelID)
 
     if (!(channel?.isSendable())) { return }
 
-    if (typeof arg === "string") {
-      await channel.send(arg)
-    } else {
-      await channel.send(this.errorReportToMessage(arg))
-    }
+    await channel.send(message)
   }
 
   protected wrapper = <Args extends unknown[]>(
