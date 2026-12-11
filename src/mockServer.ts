@@ -1,58 +1,68 @@
-import { createServer } from "http"
-import { buffer } from "stream/consumers"
+import { createServer, type ServerResponse } from "node:http"
+import { buffer } from "node:stream/consumers"
 
 import {
   createResponse,
+  createOpenAIResponse,
+  parseOpenAIRequest,
+  createGeminiResponse,
   getRequest,
-  parseRequest
+  parseRequest,
+  parseGeminiRequest,
 } from "#src/util/zodFormat"
+import { env } from "#src/env"
 import { getWorkflowURL } from "#src/util/difyURL"
 import { unwrap } from "#src/util/result"
 import { detachVoidPromise } from "#src/util/utilities"
 
-const requestURL = getWorkflowURL()
+const requestURL = getWorkflowURL(env.MOCK_BASE_URL)
 const host = requestURL.hostname
-const port = Number(requestURL.port)
+const port = Number(requestURL.port || 80)
+
+const GEMINI_MOCK_PATH = /^\/v1beta\/models\/[^/]+:generateContent$/
+
+const respondToDify = (rawBody: string) => createResponse(getRequest(unwrap(parseRequest(rawBody))))
+
+const respondToGemini = (rawBody: string) => {
+  const { contents, systemInstruction } = unwrap(parseGeminiRequest(rawBody))
+  const text = contents.flatMap(({ parts }) => parts.map(({ text }) => text)).join("") + "\n\n" + systemInstruction.parts.map(({ text }) => text).join("")
+  return createGeminiResponse(text)
+}
+
+const respondToOpenAI = (rawBody: string) => {
+  const response = unwrap(parseOpenAIRequest(rawBody))
+  return createOpenAIResponse(response.input + "\n\n" + response.instructions)
+}
+
+const responseFor = (path: string | undefined) => {
+  if (path === requestURL.pathname) { return respondToDify }
+  if (path === "/v1/responses") { return respondToOpenAI }
+  if (GEMINI_MOCK_PATH.test(path ?? "")) { return respondToGemini }
+  return undefined
+}
+
+const sendJson = (response: ServerResponse, status: number, body: unknown) => {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
+  response.end(JSON.stringify(body))
+}
 
 const server = createServer((request, response) => {
   const body = async () => {
-    if (
-      request.method !== "POST" ||
-      request.url !== requestURL.pathname
-    ) {
-      response.writeHead(404,
-        {
-          "Content-Type": "application/json; charset=utf-8"
-        })
-
-      response.end(JSON.stringify({
-        error: "Not found",
-      }))
-
+    const respond = responseFor(request.url)
+    if (request.method !== "POST" || respond === undefined) {
+      sendJson(response, 404, { error: "Not found" })
       return
     }
 
     const rawBody = (await buffer(request)).toString("utf-8")
 
     try {
-      const body = unwrap(parseRequest(rawBody))
-      const translatedText = [...getRequest(body)].join("")
-
-      response.writeHead(200, {
-        "Content-Type": "application/json; charset=utf-8",
-      })
-
-      response.end(JSON.stringify(
-        createResponse(translatedText)
-      ))
+      sendJson(response, 200, respond(rawBody))
     } catch (err) {
-      response.writeHead(400, {
-        "Content-Type": "application/json; charset=utf-8",
-      })
-
-      response.end(JSON.stringify({
-        error: `Invalid request: \n` + String(err),
-      }))
+      const error = respond === respondToGemini
+        ? { code: 400, status: "INVALID_ARGUMENT", message: "Invalid Gemini request" }
+        : `Invalid request: \n${String(err)}`
+      sendJson(response, 400, { error })
     }
   }
   detachVoidPromise(body)()

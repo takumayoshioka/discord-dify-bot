@@ -1,6 +1,7 @@
 {
   "type": "module",
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "better-sqlite3": "^13.2.0",
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.9.0",
@@ -8,6 +9,7 @@
     "dotenv": "^18.0.10",
     "googleapis": "^190.0.0",
     "kysely": "^0.29.9",
+    "openai": "^7.71.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -23,7 +25,8 @@
     "vitest": "^5.1.1"
   },
   "allowScripts": {
-    "better-sqlite3@13.2.0": true
+    "better-sqlite3@13.2.0": true,
+    "protobufjs@7.6.6": true
   },
   "imports": {
     "#src/*": {

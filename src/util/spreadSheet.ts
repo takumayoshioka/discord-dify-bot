@@ -8,12 +8,12 @@ import { env } from "#src/env"
 import { glossaryColumnLength, parseGoogleCredential } from "#src/util/zodFormat"
 import { type Result, type ErrorReport } from "#src/util/result"
 
-/**
- * Fetch the configured Google Sheets range and replace the local glossary CSV.
- * @returns An empty-string success result or a credential validation failure.
- * @throws If file I/O or the Sheets request fails, or the range contains no rows.
- */
-export const updateSheetCSV = async (glossaryCSVPath: string, credentialPath: string): Promise<Result<"", ErrorReport>> => {
+const SHEETS_REQUEST_TIMEOUT = 30_000
+
+/** Read a range in the configured spreadsheet using the shared read-only credential. */
+export const readSheetValues = async (
+  range: string, credentialPath: string,
+): Promise<Result<unknown[][] | null | undefined, ErrorReport>> => {
   const parsedCredential = parseGoogleCredential(
     await readFile(credentialPath, "utf-8")
   )
@@ -38,11 +38,33 @@ export const updateSheetCSV = async (glossaryCSVPath: string, credentialPath: st
   const sheets = google.sheets({ version: "v4", auth })
   const res = await sheets.spreadsheets.values.get({
     spreadsheetId: env.GLOSSARY_SHEET_ID,
-    range: env.GLOSSARY_SHEET_RANGE
-  })
+    range,
+  }, { signal: AbortSignal.timeout(SHEETS_REQUEST_TIMEOUT) })
 
-  const rows: unknown[][] | null | undefined = res.data.values
+  return { status: "Success", result: res.data.values }
+}
 
+/** Replace a local copy of sheet data after its new contents are written. */
+export const writeSheetSnapshot = async (path: string, contents: string) => {
+  const tmpPath = `${path}.${randomUUIDv7()}.tmp`
+  try {
+    await writeFile(tmpPath, contents, "utf-8")
+    await rename(tmpPath, path)
+  } finally {
+    await rm(tmpPath, { force: true })
+  }
+}
+
+/**
+ * Fetch the configured Google Sheets range and replace the local glossary CSV.
+ * @returns An empty-string success result or a credential validation failure.
+ * @throws If file I/O or the Sheets request fails, or the range contains no rows.
+ */
+export const updateSheetCSV = async (glossaryCSVPath: string, credentialPath: string): Promise<Result<"", ErrorReport>> => {
+  const result = await readSheetValues(env.GLOSSARY_SHEET_RANGE, credentialPath)
+  if (result.status === "Failure") { return result }
+
+  const rows = result.result
   if (!rows || rows.length === 0) {
     throw new Error()
   }
@@ -56,14 +78,7 @@ export const updateSheetCSV = async (glossaryCSVPath: string, credentialPath: st
     }
   })
 
-  const tmpPath = `${glossaryCSVPath}.${randomUUIDv7()}.tmp`
-
-  try {
-    await writeFile(tmpPath, csv, "utf-8")
-    await rename(tmpPath, glossaryCSVPath)
-  } finally {
-    await rm(tmpPath, { force: true })
-  }
+  await writeSheetSnapshot(glossaryCSVPath, csv)
 
   return {
     status: "Success",

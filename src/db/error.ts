@@ -12,7 +12,6 @@ type RawErrorChannelDB = {
   }
 }
 
-export class NoErrorReportChannel extends Error { };
 export class ErrorSetFailure extends Error { };
 export class ErrorRemoveFailure extends Error { };
 
@@ -74,21 +73,13 @@ class ErrorChannelDBImpl extends CoreDB<RawErrorChannelDB> {
     }
   }
 
-  /**
-   * Get the configured error-report channel ID.
-   * @throws {NoErrorReportChannel} If no channel is configured.
-   */
-  getFirst = async () => {
-    const id = await this.db
+  /** Return the configured channel ID, or undefined if none has been registered. */
+  getFirst = async (): Promise<string | undefined> => {
+    const row = await this.db
       .selectFrom(ERROR_CHANNEL_DB)
-      .selectAll()
+      .select("channel_id")
       .executeTakeFirst()
-
-    if (id === undefined) {
-      throw new NoErrorReportChannel
-    }
-
-    return id.channel_id
+    return row?.channel_id
   }
 }
 

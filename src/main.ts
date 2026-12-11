@@ -7,6 +7,7 @@ import {
 
 import { env } from "#src/env"
 import { TranslationBot } from "#src/translation/bot"
+import { initializePrompts } from "#src/backend/prompt"
 import { DajareBot } from "#src/dajare/bot"
 import {
   connectDB,
@@ -22,6 +23,7 @@ await dajareDB.init()
 await messageDB.init()
 await errorDB.init()
 await glossaryDB.init()
+await initializePrompts()
 
 const translationClient: Client = new Client({
   intents: [
