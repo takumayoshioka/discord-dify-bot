@@ -40,7 +40,7 @@ const getAdditionalGlossaryRows = async (
     }
 
     case "en-to-ja": {
-      const words = message.toLowerCase().split(/['\s]+/)
+      const words = message.toLowerCase().split(/['":;()!?.,-_/*&\s]+/)
       if (words.length === 0) { return [] }
 
       return await glossaryDB.searchByWord(words)

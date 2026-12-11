@@ -8,7 +8,7 @@ import { env } from "#src/env"
 import { glossaryColumnLength, parseGoogleCredential } from "#src/util/zodFormat"
 import { type Result, type ErrorReport } from "#src/util/result"
 
-const SHEETS_REQUEST_TIMEOUT = 15_000
+const SHEETS_REQUEST_TIMEOUT = 30_000
 
 /** Read a range in the configured spreadsheet using the shared read-only credential. */
 export const readSheetValues = async (
